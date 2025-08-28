@@ -1,0 +1,241 @@
+import React, { useEffect, useRef, useState } from "react";
+
+const days = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sab", "Dom"];
+const startHour = 8;
+const endHour = 19;
+const members = ["Martim", "Carneiro", "Benfica"];
+
+const generateTimes = () => {
+  const times = [];
+  for (let h = startHour; h < endHour; h++) {
+    for (let m = 0; m < 60; m += 30) {
+      times.push(`${String(h).padStart(2, "0")}:${m === 0 ? "00" : m}`);
+    }
+  }
+  return times;
+};
+
+const times = generateTimes();
+
+export default function TLCrab() {
+  const [data, setData] = useState(() => {
+    const raw = localStorage.getItem("tlcrab_availability");
+    return raw ? JSON.parse(raw) : Object.fromEntries(members.map(m => [m, {}]));
+  });
+
+  const [currentMember, setCurrentMember] = useState(members[0]);
+  const [analysisMode, setAnalysisMode] = useState(false);
+
+  const draggingRef = useRef(false);
+  const toggleModeRef = useRef(null);
+
+  useEffect(() => {
+    const onMouseUp = () => { draggingRef.current = false; toggleModeRef.current = null; };
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("mouseleave", onMouseUp);
+    return () => {
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("mouseleave", onMouseUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem("tlcrab_availability", JSON.stringify(data));
+  }, [data]);
+
+  const toggleSlot = (member, day, time, force = null) => {
+    setData(prev => {
+      const memberData = { ...(prev[member] || {}) };
+      const key = `${day}-${time}`;
+      const next = force === null ? !memberData[key] : !!force;
+      if (next) memberData[key] = true; else delete memberData[key];
+      return { ...prev, [member]: memberData };
+    });
+  };
+
+  const getHeatmap = () => {
+    const counts = {};
+    for (const m of members) {
+      const md = data[m] || {};
+      for (const k of Object.keys(md)) {
+        if (md[k]) counts[k] = (counts[k] || 0) + 1;
+      }
+    }
+    return counts;
+  };
+
+  const heatmap = getHeatmap();
+  const maxCount = Math.max(0, ...Object.values(heatmap));
+
+  const [checkDay, setCheckDay] = useState(days[0]);
+  const [checkStart, setCheckStart] = useState(times[0]);
+  const [checkEnd, setCheckEnd] = useState(times[1]);
+
+  const getAvailableMembersForRange = (day, start, end) => {
+    const result = [];
+    const startIndex = times.indexOf(start);
+    const endIndex = times.indexOf(end);
+    if (startIndex === -1 || endIndex === -1 || endIndex <= startIndex) return result;
+
+    for (const m of members) {
+      let ok = true;
+      for (let k = startIndex; k < endIndex; k++) {
+        const key = `${day}-${times[k]}`;
+        if (!data[m] || !data[m][key]) { ok = false; break; }
+      }
+      if (ok) result.push(m);
+    }
+    return result;
+  };
+
+  const findBestPeriod = () => {
+    let best = null;
+    for (const day of days) {
+      for (let i = 0; i < times.length; i++) {
+        for (let j = i + 1; j <= times.length; j++) {
+          let count = 0;
+          for (const m of members) {
+            let ok = true;
+            for (let k = i; k < j; k++) {
+              const key = `${day}-${times[k]}`;
+              if (!data[m] || !data[m][key]) { ok = false; break; }
+            }
+            if (ok) count++;
+          }
+          const duration = j - i;
+          if (!best || count > best.count || (count === best.count && duration > best.durationSlots)) {
+            best = { day, start: times[i], end: times[j - 1], count, durationSlots: duration };
+          }
+        }
+      }
+    }
+    return best;
+  };
+
+  const bestPeriod = findBestPeriod();
+
+  const exportCSV = () => {
+    let csv = "Member,Day,Time\n";
+    for (const m of members) {
+      const md = data[m] || {};
+      for (const k of Object.keys(md)) {
+        if (md[k]) csv += `${m},${k.replace("-", ",")}\n`;
+      }
+    }
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "TLCrab_disponibilidades.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportJSON = () => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "TLCrab_disponibilidades.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div style={{ padding: 20, fontFamily: "Arial, sans-serif" }}>
+      <h1>TLCrab</h1>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <select value={currentMember} onChange={e => setCurrentMember(e.target.value)}>
+          {members.map(m => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <button onClick={() => setAnalysisMode(!analysisMode)}>{analysisMode ? "Voltar à edição" : "Modo análise"}</button>
+        <button onClick={exportCSV}>Export CSV</button>
+        <button onClick={exportJSON}>Export JSON</button>
+      </div>
+
+      <div style={{ overflowX: 'auto', border: '1px solid #ddd', padding: 8 }}>
+        <table style={{ borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>
+              <th>Hora</th>
+              {days.map(d => <th key={d}>{d}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {times.map(time => (
+              <tr key={time}>
+                <td>{time}</td>
+                {days.map(day => {
+                  const key = `${day}-${time}`;
+                  const selected = !!(data[currentMember] && data[currentMember][key]);
+                  const count = heatmap[key] || 0;
+                  const heatBg = analysisMode ? `rgba(37,99,235,${0.12 + 0.6 * (count / (maxCount || 1))})` : (selected ? '#7ad07a' : 'white');
+                  return (
+                    <td key={key}
+                        onMouseDown={e => {
+                          if (e.button !== 0 || analysisMode) return;
+                          const willSelect = !selected;
+                          toggleModeRef.current = willSelect;
+                          toggleSlot(currentMember, day, time, willSelect);
+                          draggingRef.current = true;
+                        }}
+                        onMouseEnter={() => {
+                          if (!draggingRef.current || analysisMode || toggleModeRef.current === null) return;
+                          toggleSlot(currentMember, day, time, toggleModeRef.current);
+                        }}
+                        onMouseUp={() => { draggingRef.current = false; toggleModeRef.current = null; }}
+                        style={{ width: 60, height: 30, border: '1px solid #ddd', background: heatBg, textAlign: 'center', cursor: analysisMode ? 'default' : 'pointer', userSelect: 'none' }}>
+                      {analysisMode ? count : null}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {analysisMode && (
+        <div style={{ marginTop: 12 }}>
+          <h3>Verificar disponibilidade num turno</h3>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+            <label>Dia:</label>
+            <select value={checkDay} onChange={e => setCheckDay(e.target.value)}>
+              {days.map(d => <option key={d} value={d}>{d}</option>)}
+            </select>
+            <label>Início:</label>
+            <select value={checkStart} onChange={e => setCheckStart(e.target.value)}>
+              {times.map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+            <label>Fim (exclusive):</label>
+            <select value={checkEnd} onChange={e => setCheckEnd(e.target.value)}>
+              {times.map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+          <>
+            <ul>
+              {getAvailableMembersForRange(checkDay, checkStart, checkEnd).length > 0 ? (
+                getAvailableMembersForRange(checkDay, checkStart, checkEnd).map(m => <li key={m}>{m}</li>)
+              ) : (
+                <li>Nenhum membro disponível nesse intervalo (verifica se 'Fim' &gt; 'Início').</li>
+              )}
+            </ul>
+
+            <div style={{ marginTop: 12 }}>
+              <strong>Período com maior disponibilidade:</strong>
+              {bestPeriod && bestPeriod.count > 0 ? (
+                <p>{bestPeriod.day} {bestPeriod.start} &rarr; {bestPeriod.end} — {bestPeriod.count} membro(s)</p>
+              ) : (
+                <p>Nenhum período com disponibilidade registada.</p>
+              )}
+            </div>
+          </>
+        </div>
+      )}
+
+      <div style={{ marginTop: 18, color: "#666", fontSize: 12 }}>
+        TLCrab © 2025
+      </div>
+    </div>
+  );
+}
